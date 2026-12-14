@@ -1,0 +1,18 @@
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/../src/Database.php';
+
+if (($argv[1] ?? '') !== 'create-schema' || $argc !== 2) {
+    fwrite(STDERR, "Usage: php bin/sync create-schema\n");
+    exit(2);
+}
+
+try {
+    Database::connect()->exec(file_get_contents(__DIR__ . '/../db/schema.sql'));
+    echo "Schema is ready.\n";
+} catch (Throwable $error) {
+    fwrite(STDERR, 'Error: ' . $error->getMessage() . "\n");
+    exit(1);
+}
