@@ -2,16 +2,76 @@
 
 declare(strict_types=1);
 
-require __DIR__ . '/../src/Database.php';
+foreach (['Database', 'CsvReader', 'Normaliser', 'RowValidator', 'Importer'] as $class) {
+    require __DIR__ . "/../src/$class.php";
+}
 
-if (($argv[1] ?? '') !== 'create-schema' || $argc !== 2) {
-    fwrite(STDERR, "Usage: php bin/sync create-schema\n");
+function usage(string $problem): never
+{
+    fwrite(STDERR, "$problem\nUsage:\n  php bin/sync create-schema\n"
+        . "  php bin/sync import --file <csv> --dry-run [--format=json|text]\n");
     exit(2);
 }
 
+$command = $argv[1] ?? '';
+$file = null;
+$dryRun = false;
+$format = 'text';
+
+for ($i = 2; $i < $argc; $i++) {
+    if ($argv[$i] === '--file' && isset($argv[$i + 1])) {
+        $file = $argv[++$i];
+    } elseif ($argv[$i] === '--dry-run') {
+        $dryRun = true;
+    } elseif (in_array($argv[$i], ['--format=json', '--format=text'], true)) {
+        $format = substr($argv[$i], 9);
+    } else {
+        usage("Unknown or incomplete argument: {$argv[$i]}");
+    }
+}
+
+if ($command === 'import' && $file === null) {
+    usage('Missing --file');
+}
+if ($command === 'import' && !$dryRun) {
+    usage('Applying an import is not built yet. Add --dry-run.');
+}
+if ($command !== 'import' && ($command !== 'create-schema' || $argc !== 2)) {
+    usage('Unknown command');
+}
+
 try {
-    Database::connect()->exec(file_get_contents(__DIR__ . '/../db/schema.sql'));
-    echo "Schema is ready.\n";
+    if ($command === 'create-schema') {
+        Database::connect()->exec(file_get_contents(__DIR__ . '/../db/schema.sql'));
+        echo "Schema is ready.\n";
+        exit(0);
+    }
+
+    $counts = [];
+    $separator = '';
+    $started = false;
+
+    (new Importer(Database::connect()))->preview($file, function (array $row) use ($format, &$counts, &$separator, &$started) {
+        $counts[$row['action']] = ($counts[$row['action']] ?? 0) + 1;
+        if ($format === 'json') {
+            if (!$started) {
+                echo '{"rows":[';
+                $started = true;
+            }
+            echo $separator, json_encode($row, JSON_THROW_ON_ERROR);
+            $separator = ',';
+        } elseif ($row['reason'] !== 'ok') {
+            echo "row {$row['line']}: {$row['action']} ({$row['reason']})\n";
+        }
+    });
+
+    if ($format === 'json') {
+        echo $started ? "]}\n" : "{\"rows\":[]}\n";
+    } else {
+        foreach (['create', 'update', 'unchanged', 'skip', 'conflict'] as $action) {
+            echo "$action: ", $counts[$action] ?? 0, "\n";
+        }
+    }
 } catch (Throwable $error) {
     fwrite(STDERR, 'Error: ' . $error->getMessage() . "\n");
     exit(1);
