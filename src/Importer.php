@@ -13,18 +13,30 @@ final class Importer
     {
     }
 
-    /** Calls $onRow for every data row, in file order. Writes nothing. */
-    public function preview(string $path, callable $onRow): void
+    /**
+     * Classifies every row and calls $onRow for each, in file order.
+     * With $apply = false nothing is written. Returns ['missing' => number of
+     * stored enrolments that are absent from the file and get suspended].
+     *
+     * @return array{missing: int}
+     */
+    public function run(string $path, callable $onRow, bool $apply): array
     {
-          $this->db->beginTransaction();
+        $this->db->beginTransaction();
         try {
-            // Also works on an empty database: the rollback removes the table again.
+            // One import at a time. The lock is released at commit or rollback.
+            $this->db->exec('SELECT pg_advisory_xact_lock(727274)');
+            // Also works on an empty database: a dry run rolls the table back.
             $this->db->exec(file_get_contents(__DIR__ . '/../db/schema.sql'));
             $this->stage($path);
 
-            // A cursor fetches the result in small parts, so memory stays low.
-            $this->db->exec('DECLARE result CURSOR FOR '
+            $this->db->exec('CREATE TEMPORARY TABLE decisions ON COMMIT DROP AS '
                 . file_get_contents(__DIR__ . '/../db/classify.sql'));
+            $this->db->exec('CREATE TEMPORARY TABLE missing ON COMMIT DROP AS '
+                . file_get_contents(__DIR__ . '/../db/missing.sql'));
+
+            // A cursor fetches the result in small parts, so memory stays low.
+            $this->db->exec('DECLARE result CURSOR FOR SELECT line, action, reason FROM decisions ORDER BY line');
             do {
                 $rows = $this->db->query('FETCH ' . self::BATCH . ' FROM result')
                     ->fetchAll(PDO::FETCH_ASSOC);
@@ -32,8 +44,20 @@ final class Importer
                     $onRow($row);
                 }
             } while ($rows !== []);
-        } finally {
-            $this->db->rollBack();
+
+            $missing = (int) $this->db->query('SELECT count(*) FROM missing')->fetchColumn();
+            if ($apply) {
+                $this->db->exec(file_get_contents(__DIR__ . '/../db/apply.sql'));
+                $this->db->commit();
+            } else {
+                $this->db->rollBack();
+            }
+            return ['missing' => $missing];
+        } catch (Throwable $error) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $error;
         }
     }
 

@@ -9,7 +9,7 @@ foreach (['Database', 'CsvReader', 'Normaliser', 'RowValidator', 'Importer'] as 
 function usage(string $problem): never
 {
     fwrite(STDERR, "$problem\nUsage:\n  php bin/sync create-schema\n"
-        . "  php bin/sync import --file <csv> --dry-run [--format=json|text]\n");
+        . "  php bin/sync import --file <csv> [--dry-run] [--format=json|text]\n");
     exit(2);
 }
 
@@ -33,9 +33,6 @@ for ($i = 2; $i < $argc; $i++) {
 if ($command === 'import' && $file === null) {
     usage('Missing --file');
 }
-if ($command === 'import' && !$dryRun) {
-    usage('Applying an import is not built yet. Add --dry-run.');
-}
 if ($command !== 'import' && ($command !== 'create-schema' || $argc !== 2)) {
     usage('Unknown command');
 }
@@ -51,7 +48,7 @@ try {
     $separator = '';
     $started = false;
 
-    (new Importer(Database::connect()))->preview($file, function (array $row) use ($format, &$counts, &$separator, &$started) {
+    $summary = (new Importer(Database::connect()))->run($file, function (array $row) use ($format, &$counts, &$separator, &$started) {
         $counts[$row['action']] = ($counts[$row['action']] ?? 0) + 1;
         if ($format === 'json') {
             if (!$started) {
@@ -63,7 +60,7 @@ try {
         } elseif ($row['reason'] !== 'ok') {
             echo "row {$row['line']}: {$row['action']} ({$row['reason']})\n";
         }
-    });
+    }, !$dryRun);
 
     if ($format === 'json') {
         echo $started ? "]}\n" : "{\"rows\":[]}\n";
@@ -71,6 +68,7 @@ try {
         foreach (['create', 'update', 'unchanged', 'skip', 'conflict'] as $action) {
             echo "$action: ", $counts[$action] ?? 0, "\n";
         }
+        echo ($dryRun ? 'would suspend' : 'suspended'), ' (missing from file): ', $summary['missing'], "\n";
     }
 } catch (Throwable $error) {
     fwrite(STDERR, 'Error: ' . $error->getMessage() . "\n");

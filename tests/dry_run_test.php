@@ -22,9 +22,9 @@ file_put_contents($file, implode("\n", [
 ]) . "\n");
 
 $actual = [];
-(new Importer(Database::connect()))->preview($file, function (array $r) use (&$actual) {
+(new Importer(Database::connect()))->run($file, function (array $r) use (&$actual) {
     $actual[] = "{$r['action']} {$r['reason']}";
-});
+}, false);
 unlink($file);
 
 $expected = [

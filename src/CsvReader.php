@@ -20,13 +20,12 @@ final class CsvReader
 
         try {
             $header = fgetcsv($handle, null, ',', '"', '');
-
             if ($header === false) {
                 throw new RuntimeException('File is empty');
             }
             // Some exporters add an invisible byte order mark to the first name.
-            // $header[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string) $header[0]);
-            // $header = array_map(fn ($name) => strtolower(trim((string) $name)), $header);
+            $header[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string) $header[0]);
+            $header = array_map(fn ($name) => strtolower(trim((string) $name)), $header);
 
             $required = ['email', 'first_name', 'last_name', 'course_code', 'role',
                 'starts_at', 'ends_at', 'status', 'source_updated_at'];
